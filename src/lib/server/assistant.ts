@@ -31,7 +31,21 @@ import {
   type ActionChannel,
   type PreparedAction,
 } from "./assistant-actions";
+import { consultarCrm, crmEnabled } from "./crm";
 import { getSettings } from "./settings";
+import {
+  canUseNewsletters,
+  cambiosNewsletterInput,
+  crearNewsletter,
+  crearNewsletterInput,
+  estadoNewsletter,
+  estadoNewsletterInput,
+  NEWSLETTER_GUIDE,
+  newslettersEnabled,
+  pedirCambiosNewsletter,
+  pruebaNewsletterInput,
+  reenviarPruebaNewsletter,
+} from "./newsletter-agent";
 import { getFormulaTargetCost, loadSheet, pendingUpTo } from "./sheet";
 
 /** Modelo del asistente (OpenAI). Se puede cambiar con OPENAI_MODEL sin tocar código. */
@@ -422,7 +436,84 @@ function toolsFor(u: CurrentUser, ctx: ActionChannel & { prepared: PreparedActio
     },
   });
 
-  return [searchProjects, getProject, searchReps, getRep, notifyTool, commentTool, sheetFieldTool, labNoteTool, quoteReplyTool, quoteTool, noticesTool];
+  const newsletterTools =
+    newslettersEnabled() && canUseNewsletters(u)
+      ? [
+          defineTool({
+            name: "crear_newsletter",
+            description:
+              "Pide una newsletter al agente de newsletters (BetrésON por Mailrelay o NATU por Mailchimp). Crea los borradores y manda la prueba y el email de aprobación a esta persona. No envía nada a clientes. Tarda 1–3 minutos en segundo plano.",
+            inputSchema: crearNewsletterInput,
+            run: (i) => crearNewsletter(u, i),
+          }),
+          defineTool({
+            name: "estado_newsletter",
+            description: "Cómo va una newsletter (o las últimas de esta persona si no se indica cuál): estado, versiones, pruebas y fecha prevista.",
+            inputSchema: estadoNewsletterInput,
+            run: (i) => estadoNewsletter(u, i),
+          }),
+          defineTool({
+            name: "pedir_cambios_newsletter",
+            description: "Pide cambios en una newsletter: genera una versión nueva, actualiza los borradores y reenvía la prueba y el email de aprobación.",
+            inputSchema: cambiosNewsletterInput,
+            run: (i) => pedirCambiosNewsletter(u, i),
+          }),
+          defineTool({
+            name: "reenviar_prueba_newsletter",
+            description: "Reenvía la prueba de una newsletter a otros emails de la empresa.",
+            inputSchema: pruebaNewsletterInput,
+            run: (i) => reenviarPruebaNewsletter(u, i),
+          }),
+        ]
+      : [];
+
+
+  // CRM comercial (solo lectura; el CRM aplica los permisos de esta persona)
+  const crmSearch = defineTool({
+    name: "crm_buscar_clientes",
+    description:
+      "CRM comercial (Export / Gran Consumo): busca y cuenta clientes y prospectos que la persona puede ver en el CRM. Devuelve el total y hasta 40, con estado, calidad, canal, comercial y última actividad.",
+    inputSchema: z.object({
+      texto: z.string().max(200).optional().describe("Nombre, país, contacto, origen o etiquetas"),
+      estado: z.string().max(40).optional().describe("Nuevo, Contactado, Propuesta enviada, Negociación, Ganado o Perdido"),
+      calidad: z.string().max(40).optional().describe("A · Caliente, B · Templado o C · Frío"),
+      prioridad: z.string().max(20).optional().describe("Alta, Media o Baja"),
+      canal: z.string().max(40).optional().describe("Feria, Prospección, Email, Web, Ads, LinkedIn u Otro"),
+      grupo: z.string().max(40).optional().describe("Export o Gran Consumo"),
+      comercial: z.string().max(100).optional().describe("Nombre o email del comercial responsable"),
+      etiqueta: z.string().max(100).optional(),
+      sin_actividad_dias: z.number().int().min(1).optional(),
+      solo_abiertos: z.boolean().optional().describe("Excluir Ganado y Perdido (prospectos activos)"),
+    }),
+    run: async (i) => consultarCrm(u.email, "buscar_clientes", i),
+  });
+  const crmGet = defineTool({
+    name: "crm_ver_cliente",
+    description: "CRM comercial: ficha completa de un cliente o prospecto (datos, bitácora y proyectos con importes). El id sale de crm_buscar_clientes.",
+    inputSchema: z.object({ id: z.string().max(60) }),
+    run: async (i) => consultarCrm(u.email, "ver_cliente", i),
+  });
+  const crmSummary = defineTool({
+    name: "crm_resumen_pipeline",
+    description: "CRM comercial: indicadores del pipeline que ve la persona (embudo, canales, por comercial, prospectos que necesitan atención).",
+    inputSchema: z.object({ grupo: z.string().max(40).optional().describe("Export o Gran Consumo") }),
+    run: async (i) => consultarCrm(u.email, "resumen_pipeline", i),
+  });
+  const crmAgenda = defineTool({
+    name: "crm_ver_agenda",
+    description:
+      "CRM comercial: agenda de acciones comerciales programadas (llamadas, reuniones, visitas…). Un comercial ve las suyas; un responsable, las de su equipo; un admin, todas. Por defecto, pendientes de los últimos 30 días a los próximos 30.",
+    inputSchema: z.object({
+      desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("AAAA-MM-DD"),
+      hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("AAAA-MM-DD"),
+      persona: z.string().max(100).optional().describe("Nombre o email; «yo» para las de quien pregunta"),
+      incluir_hechas: z.boolean().optional(),
+    }),
+    run: async (i) => consultarCrm(u.email, "ver_agenda", i),
+  });
+  const crm = crmEnabled() ? [crmSearch, crmGet, crmSummary, crmAgenda] : [];
+
+  return [searchProjects, getProject, searchReps, getRep, notifyTool, commentTool, sheetFieldTool, labNoteTool, quoteReplyTool, quoteTool, noticesTool, ...newsletterTools, ...crm];
 }
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
@@ -461,10 +552,14 @@ ${
     ? "Canal: Microsoft Teams. Si preparas una acción pendiente de confirmar, el detalle se añade solo debajo de tu respuesta: no lo repitas; termina pidiendo que responda «sí» para hacerlo o «no» para cancelarlo. No menciones botones."
     : "Canal: chat de la plataforma web. Debajo de tu respuesta aparece una tarjeta con el detalle de cada acción (hecha o pendiente, con botones «Confirmar» y «Cancelar» si está pendiente): no repitas el detalle ni el mensaje. No menciones Teams ni responder «sí»."
 }${
+  crmEnabled()
+    ? "\nTambién tienes acceso de solo lectura al CRM comercial (Export y Gran Consumo) con las herramientas crm_*: úsalas cuando pregunten por clientes, prospectos, comerciales, pipeline, bitácora o agenda comercial («¿qué tengo hoy?», «¿qué visitas tiene Gustavo esta semana?»). Son datos del CRM, distintos de los proyectos NPD: dilo así («En el CRM…»). Para cambiar algo en el CRM, indica que se hace desde el CRM o con Alexia dentro del CRM."
+    : ""
+}${
   channel.current
     ? `\nAhora mismo la persona tiene abierto ${channel.current.kind === "proyecto" ? "el proyecto" : "la reposición"} ${channel.current.code} · ${channel.current.name} (${channel.current.extra}; id ${channel.current.id}). Si pregunta o pide algo sin decir de qué proyecto o reposición se trata («este proyecto», «avisa a Diseño de que corre prisa»…), se refiere a esta: usa su código en las herramientas sin preguntárselo.`
     : ""
-}`;
+}${newslettersEnabled() && canUseNewsletters(u) ? `\n${NEWSLETTER_GUIDE}` : ""}`;
   const tools = toolsFor(u, ctx);
   // API Responses (la de Chat Completions no admite herramientas con razonamiento en los
   // modelos nuevos). Sin guardar nada en OpenAI: el razonamiento viaja cifrado entre vueltas.

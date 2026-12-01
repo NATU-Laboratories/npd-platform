@@ -38,13 +38,43 @@ export function speakable(text: string) {
     .slice(0, 4000);
 }
 
-export async function speak(text: string) {
-  const res = await getClient().audio.speech.create({
-    model: TTS_MODEL,
-    voice: TTS_VOICE,
-    input: speakable(text),
-    instructions: "Habla en español de España, con tono cercano, natural y algo de chispa, como una compañera de trabajo resolutiva. Ritmo ágil.",
-    response_format: "mp3",
-  });
+const OPENAI_INSTRUCTIONS = "Habla en español de España, con tono cercano, natural y algo de chispa, como una compañera de trabajo resolutiva. Ritmo ágil.";
+
+async function speakOpenAI(input: string) {
+  const res = await getClient().audio.speech.create({ model: TTS_MODEL, voice: TTS_VOICE, input, instructions: OPENAI_INSTRUCTIONS, response_format: "mp3" });
   return res.arrayBuffer();
+}
+
+/**
+ * ElevenLabs (voz más natural, la misma que en el CRM). Se activa con ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID.
+ * Modelo: ELEVENLABS_MODEL (por defecto eleven_multilingual_v2; eleven_flash_v2_5 = más rápido, eleven_v3 = más expresivo).
+ */
+async function speakElevenLabs(input: string) {
+  const voice = process.env.ELEVENLABS_VOICE_ID!.trim();
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
+    method: "POST",
+    headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY!.trim(), "Content-Type": "application/json", Accept: "audio/mpeg" },
+    body: JSON.stringify({
+      text: input,
+      model_id: process.env.ELEVENLABS_MODEL?.trim() || "eleven_multilingual_v2",
+      language_code: "es",
+      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.2, use_speaker_boost: true },
+    }),
+  });
+  if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return res.arrayBuffer();
+}
+
+export const elevenLabsEnabled = () => !!(process.env.ELEVENLABS_API_KEY?.trim() && process.env.ELEVENLABS_VOICE_ID?.trim());
+
+export async function speak(text: string) {
+  const input = speakable(text);
+  if (elevenLabsEnabled()) {
+    try {
+      return await speakElevenLabs(input);
+    } catch (e) {
+      console.error("[voz] ElevenLabs falló; uso la voz de OpenAI.", e);
+    }
+  }
+  return speakOpenAI(input);
 }
