@@ -14,13 +14,13 @@ const base = url.replace(/\/$/, "");
 const manifest = {
   $schema: "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
   manifestVersion: "1.19",
-  version: "1.2.0",
+  version: "1.3.0",
   id: appId,
   developer: { name: "NATU Laboratories", websiteUrl: base, privacyUrl: base, termsOfUseUrl: base },
   name: { short: "Alexia", full: "Alexia · Asistente de NATU Laboratories" },
   description: {
-    short: "Alexia, tu asistente: proyectos NPD, reposiciones y tus pendientes.",
-    full: "Alexia es la asistente de la plataforma de proyectos de NATU Laboratories: cómo va cada proyecto o reposición que puedes ver, qué tienes pendiente y cómo se usa la plataforma. También envía avisos y comentarios por ti, siempre con tu confirmación.",
+    short: "Alexia, la asistente de NATU: proyectos, reposiciones, compras y más.",
+    full: "Alexia es la asistente de NATU Laboratories. Te cuenta cómo va cada proyecto NPD o reposición que puedes ver y qué tienes pendiente, y te explica cómo se usa la plataforma. Por ti, envía avisos y comentarios, anota datos en la ficha y en la bitácora de tu departamento, registra presupuestos de proveedores y pide recotizaciones. También prepara newsletters y consulta el CRM comercial (clientes, pipeline y agenda). Las acciones que cambian algo te las confirma antes.",
   },
   icons: { color: "color.png", outline: "outline.png" },
   accentColor: "#96A27A",
@@ -34,8 +34,12 @@ const manifest = {
         {
           scopes: ["personal"],
           commands: [
-            { title: "¿Qué tengo pendiente?", description: "Proyectos que requieren tu acción" },
+            { title: "¿Qué tengo pendiente?", description: "Proyectos y reposiciones que requieren tu acción" },
             { title: "¿Qué proyectos están en riesgo?", description: "Entrega requerida próxima" },
+            { title: "¿Cómo va el PL001?", description: "Situación de un proyecto: fase, departamentos y lo que falta" },
+            { title: "Mis avisos", description: "Avisos y menciones que te han enviado" },
+            { title: "Crear una newsletter", description: "Prepara una newsletter con el agente de newsletters" },
+            { title: "Mi agenda comercial", description: "Agenda y pipeline del CRM comercial" },
             { title: "reiniciar", description: "Empezar una conversación nueva" },
           ],
         },
