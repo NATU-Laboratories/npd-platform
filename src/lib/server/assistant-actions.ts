@@ -14,7 +14,8 @@ import { logError } from "./errors";
 import { queueNotification, uniqEmails } from "./notifications";
 import { listProjects } from "./dashboard";
 import { addComment, canAccessReplenishments, canActAs, departmentRecipients, listReplenishments, registerQuote, repLabNote, sendQuoteRequests } from "./replenishments";
-import { normalizeText, searchTokens } from "./fuzzy";
+import { fuzzyMatch, normalizeText, searchTokens } from "./fuzzy";
+import { GraphError, graphConfigured, graphFetch } from "@/lib/graph/client";
 import { refTitle } from "./references";
 import { canEditSection, deptStartPhases, loadProjectRow, sectionDeptKeys, sheetContext, sheetRefsFor, setSheetField } from "./sheet";
 import { deptStageName } from "./lab";
@@ -70,11 +71,57 @@ function subjectProblem(r: "forbidden" | "missing" | { ambiguous: string[] }, as
 
 // ─── Destinatarios (departamento o persona) ───────────────────────────────
 
-type Target = { label: string; deptKeys: string[]; userIds: string[] };
+/** `emails`: compañeros que no están dados de alta en la plataforma (solo les llega el email). */
+type Target = { label: string; deptKeys: string[]; userIds: string[]; emails?: string[] };
+
+/** Dominios de correo de la empresa a los que Alexia puede enviar avisos aunque la persona no use la plataforma. */
+export function companyDomains() {
+  return (process.env.COMPANY_EMAIL_DOMAINS || "natuaromatic.com,natulaboratories.es")
+    .split(",")
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+}
+const isCompanyEmail = (e: string) => companyDomains().includes(e.split("@")[1]?.toLowerCase() ?? "");
+
+type DirectoryPerson = { name: string; email: string };
+
+/**
+ * Compañeros del directorio de Microsoft 365 (Graph, permiso de aplicación User.Read.All). Si el
+ * permiso no está concedido o Graph no está configurado, devuelve null (y se pide el email).
+ */
+async function searchDirectory(q: string): Promise<DirectoryPerson[] | null> {
+  if (!graphConfigured()) return null;
+  const tokens = q.replace(/["\\]/g, "").trim();
+  if (!tokens) return [];
+  try {
+    const res = await graphFetch<{ value: { displayName?: string; mail?: string; userPrincipalName?: string; accountEnabled?: boolean }[] }>(
+      `/users?$search=${encodeURIComponent(`"displayName:${tokens}" OR "mail:${tokens}"`)}&$select=displayName,mail,userPrincipalName,accountEnabled&$top=15`,
+      { headers: { ConsistencyLevel: "eventual" }, retries: 0 },
+    );
+    return res.value
+      .filter((x) => x.accountEnabled !== false)
+      .map((x) => ({ name: x.displayName ?? "", email: (x.mail || x.userPrincipalName || "").toLowerCase() }))
+      .filter((x) => x.name && x.email.includes("@") && isCompanyEmail(x.email));
+  } catch (err) {
+    // Sin permiso (403) u otro fallo: se sigue sin directorio
+    if (!(err instanceof GraphError && err.status === 403)) await logError("nia:directory", err);
+    return null;
+  }
+}
 
 async function resolveTarget(text: string): Promise<Target | string> {
   const q = text.trim();
   if (!q) return "Indica a quién va el aviso (un departamento o una persona).";
+
+  // Dirección de email escrita tal cual
+  const email = /[^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[a-z]{2,}/i.exec(q)?.[0]?.toLowerCase();
+  if (email) {
+    const [known] = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.status, "active"), sql`lower(${users.email}) = ${email}`));
+    if (known) return { label: known.name, deptKeys: [], userIds: [known.id] };
+    if (!isCompanyEmail(email)) return `Solo puedo enviar avisos a direcciones de la empresa (${companyDomains().map((d) => `@${d}`).join(", ")}).`;
+    return { label: email, deptKeys: [], userIds: [], emails: [email] };
+  }
+
   const term = `%${q}%`;
   const depts = await db
     .select({ key: departments.key, name: departments.name })
@@ -83,17 +130,29 @@ async function resolveTarget(text: string): Promise<Target | string> {
   const exactDept = depts.filter((d) => d.name.toLowerCase() === q.toLowerCase() || d.key === q.toLowerCase());
   const deptPick = exactDept.length ? exactDept : depts;
   if (deptPick.length === 1 && deptPick[0]!.key) return { label: deptPick[0]!.name, deptKeys: [deptPick[0]!.key], userIds: [] };
-  const people = await db
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(and(eq(users.status, "active"), or(ilike(users.name, term), ilike(users.email, term))))
-    .limit(10);
-  const exactPerson = people.filter((p) => p.name.toLowerCase() === q.toLowerCase());
+
+  // Personas de la plataforma: sin distinguir tildes ni orden de las palabras («maria lopez» → «María José López»)
+  const match = fuzzyMatch(q, [users.name, users.email]);
+  const people = match
+    ? await db
+        .select({ id: users.id, name: users.name, email: users.email })
+        .from(users)
+        .where(and(eq(users.status, "active"), match))
+        .limit(10)
+    : [];
+  const exactPerson = people.filter((p) => normalizeText(p.name) === normalizeText(q));
   const personPick = exactPerson.length ? exactPerson : people;
   if (!deptPick.length && personPick.length === 1) return { label: personPick[0]!.name, deptKeys: [], userIds: [personPick[0]!.id] };
   const options = [...deptPick.map((d) => d.name), ...personPick.map((p) => p.name)];
-  if (!options.length) return `No encuentro ningún departamento ni persona que coincida con «${q}».`;
-  return `«${q}» coincide con varios destinatarios: ${options.join(", ")}. Pregunta a cuál se refiere.`;
+  if (options.length) return `«${q}» coincide con varios destinatarios: ${options.join(", ")}. Pregunta a cuál se refiere.`;
+
+  // No usa la plataforma: se busca en el directorio de Microsoft 365
+  const dir = await searchDirectory(q);
+  if (dir?.length === 1) return { label: `${dir[0]!.name} (${dir[0]!.email})`, deptKeys: [], userIds: [], emails: [dir[0]!.email] };
+  if (dir && dir.length > 1) return `«${q}» coincide con varias personas de la empresa: ${dir.map((x) => `${x.name} (${x.email})`).join(", ")}. Pregunta a cuál se refiere.`;
+  return dir
+    ? `No encuentro a «${q}» ni en la plataforma ni en el directorio de la empresa. Pide su email para enviarle el aviso.`
+    : `«${q}» no está dada de alta en la plataforma. Pide su email de la empresa para enviarle el aviso por correo.`;
 }
 
 /** Usuarios activos de los departamentos (los que reciben el aviso en el chat). */
@@ -120,7 +179,7 @@ async function store(u: CurrentUser, ch: ActionChannel, kind: string, payload: R
 }
 
 export const notifyInput = z.object({
-  destinatario: z.string().min(1).max(100).describe("Departamento (p. ej. «Diseño») o persona a la que va el aviso"),
+  destinatario: z.string().min(1).max(100).describe("Departamento (p. ej. «Diseño»), persona (nombre, aunque sea aproximado) o email de la empresa a la que va el aviso. Puede ser un compañero que no usa la plataforma: se busca en el directorio de la empresa o se le envía al email indicado"),
   mensaje: z.string().min(1).max(2000).describe("Texto del aviso, redactado en primera persona por el usuario"),
   sobre: z.string().max(120).optional().describe("Código (PL007, REP-2026-0001) o nombre, aunque sea aproximado, del proyecto o reposición al que se refiere, si lo hay"),
   urgente: z.boolean().optional().describe("Marcar como urgente"),
@@ -137,7 +196,7 @@ export async function prepareNotify(u: CurrentUser, ch: ActionChannel, i: z.infe
       ["Para", target.label],
       ...(subject ? ([["Sobre", `${subject.code} · ${subject.name}`]] as [string, string][]) : []),
       ["Mensaje", i.mensaje.trim()],
-      ["Cómo llega", `Email y aviso de Alexia en su chat${subject ? "; queda también como comentario en la ficha" : ""}`],
+      ["Cómo llega", `${target.emails?.length && !target.userIds.length && !target.deptKeys.length ? "Por email (no usa la plataforma)" : "Email y aviso de Alexia en su chat"}${subject ? "; queda también como comentario en la ficha" : ""}`],
     ],
   });
 }
@@ -458,7 +517,10 @@ async function execute(u: CurrentUser, a: Row): Promise<string> {
     const emails = uniqEmails([
       ...(await departmentRecipients(target.deptKeys)),
       ...(target.userIds.length ? (await db.select({ email: users.email }).from(users).where(inArray(users.id, target.userIds))).map((x) => x.email) : []),
+      ...(target.emails ?? []).filter(isCompanyEmail),
     ]).filter((e) => toSelfOnly || e !== u.email.toLowerCase());
+    // Si solo va a compañeros que no usan la plataforma, el email no lleva botón a la plataforma
+    const outsiders = !!target.emails?.length && !target.userIds.length && !target.deptKeys.length;
     if (emails.length)
       await queueNotification({
         event: "nia.notice",
@@ -471,7 +533,7 @@ async function execute(u: CurrentUser, a: Row): Promise<string> {
           title: urgent ? "Aviso urgente" : "Tienes un aviso",
           intro: `${u.name} te envía este aviso${subject ? ` sobre ${subject.code} · ${subject.name}` : ""}.`,
           message: { label: `Mensaje de ${u.name}`, body: message },
-          ctaPath: subject?.link ?? "/",
+          ctaPath: outsiders ? null : (subject?.link ?? "/"),
           ctaLabel: subject ? "Abrir en la plataforma" : "Ir a la plataforma",
         }),
       });
