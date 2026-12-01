@@ -390,7 +390,7 @@ function toolsFor(u: CurrentUser, ctx: ActionChannel & { prepared: PreparedActio
   };
   const notifyTool = defineTool({
     name: "preparar_aviso",
-    description: "Envía al momento un aviso (email + mensaje de Alexia en su chat + comentario en la ficha) a un departamento o una persona, opcionalmente sobre un proyecto o reposición. Úsala solo cuando no haya dudas de destinatario, proyecto y mensaje.",
+    description: "Envía al momento un aviso (email + mensaje de Alexia en su chat + comentario en la ficha) a un departamento o una persona, opcionalmente sobre un proyecto o reposición. También a compañeros que no usan la plataforma (solo email): se buscan en el directorio de la empresa o se usa el email que diga la persona. Úsala solo cuando no haya dudas de destinatario, proyecto y mensaje; si la herramienta pide el email, pídeselo a la persona.",
     inputSchema: notifyInput,
     run: async (i) => prepared(await prepareNotify(u, ctx, i), true),
   });
