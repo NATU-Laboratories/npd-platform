@@ -1,5 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
+import { recordAiUsage } from "./ai-usage";
 
 /**
  * Voz de Alexia: transcripción de lo que dice la persona y lectura en voz alta de las
@@ -14,7 +15,7 @@ const getClient = () => (client ??= new OpenAI());
 
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 
-export async function transcribe(file: File) {
+export async function transcribe(file: File, userId?: string) {
   const res = await getClient().audio.transcriptions.create({
     file,
     model: TRANSCRIBE_MODEL,
@@ -22,6 +23,7 @@ export async function transcribe(file: File) {
     // Vocabulario de la plataforma para que no se equivoque con los términos propios
     prompt: "Plataforma de proyectos NPD de NATU Laboratories: reposiciones, P1, P2, cotización, arte final, etiqueta, estuche, brief, Marketing, Diseño, Calidad, Compras, Alexia.",
   });
+  await recordAiUsage({ feature: "transcribe", model: TRANSCRIBE_MODEL, userId, usage: (res as { usage?: { input_tokens?: number; output_tokens?: number } }).usage });
   return res.text.trim();
 }
 
@@ -67,14 +69,18 @@ async function speakElevenLabs(input: string) {
 
 export const elevenLabsEnabled = () => !!(process.env.ELEVENLABS_API_KEY?.trim() && process.env.ELEVENLABS_VOICE_ID?.trim());
 
-export async function speak(text: string) {
+export async function speak(text: string, userId?: string) {
   const input = speakable(text);
   if (elevenLabsEnabled()) {
     try {
-      return await speakElevenLabs(input);
+      const audio = await speakElevenLabs(input);
+      await recordAiUsage({ feature: "tts", provider: "elevenlabs", model: process.env.ELEVENLABS_MODEL?.trim() || "eleven_multilingual_v2", userId, characters: input.length });
+      return audio;
     } catch (e) {
       console.error("[voz] ElevenLabs falló; uso la voz de OpenAI.", e);
     }
   }
-  return speakOpenAI(input);
+  const audio = await speakOpenAI(input);
+  await recordAiUsage({ feature: "tts", model: TTS_MODEL, userId, characters: input.length });
+  return audio;
 }

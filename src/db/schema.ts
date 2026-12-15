@@ -481,6 +481,33 @@ export const errorLog = pgTable(
   (t) => [index("error_created_idx").on(t.createdAt)],
 );
 
+/**
+ * Consumo de IA: una fila por llamada (Alexia, lectura de respuestas de proveedores, voz).
+ * Tokens de los modelos de texto y caracteres de la voz (lectura en voz alta).
+ */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: serial("id").primaryKey(),
+    /** assistant · supplier_reply · transcribe · tts */
+    feature: text("feature").notNull(),
+    /** openai · elevenlabs */
+    provider: text("provider").notNull().default("openai"),
+    model: text("model").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    /** web · teams (Alexia) */
+    channel: text("channel"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedTokens: integer("cached_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+    /** Texto leído en voz alta (la voz se cobra por caracteres). */
+    characters: integer("characters").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_usage_created_idx").on(t.createdAt)],
+);
+
 /** Conversaciones del asistente en Microsoft Teams (Teams no envía el historial). */
 export const assistantChats = pgTable("assistant_chats", {
   conversationId: text("conversation_id").primaryKey(),

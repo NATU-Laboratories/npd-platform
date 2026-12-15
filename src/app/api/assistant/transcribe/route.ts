@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   if (file.size > MAX_AUDIO_BYTES) return Response.json({ error: "El audio es demasiado largo (máximo unos minutos)." }, { status: 413 });
   if (file.type && !file.type.startsWith("audio/") && file.type !== "video/webm") return Response.json({ error: "Formato de audio no válido." }, { status: 400 });
   try {
-    const text = await transcribe(file);
+    const text = await transcribe(file, u.id);
     if (!text) return Response.json({ error: "No he entendido nada en el audio. ¿Lo repites?" }, { status: 422 });
     return Response.json({ text });
   } catch (err) {

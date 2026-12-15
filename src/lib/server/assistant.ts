@@ -1,4 +1,5 @@
 import "server-only";
+import { recordAiUsage } from "./ai-usage";
 import OpenAI from "openai";
 import { and, desc, eq, ilike, or } from "drizzle-orm";
 import { z } from "zod";
@@ -579,6 +580,7 @@ ${
       store: false,
       include: ["reasoning.encrypted_content"],
     });
+    await recordAiUsage({ feature: "assistant", model: MODEL, userId: u.id, channel: channel.channel, usage: res.usage });
     const refused = res.output.some((o) => o.type === "message" && o.content.some((c) => c.type === "refusal"));
     if (refused) return done("Lo siento, no puedo ayudarte con esa petición.");
     const calls = res.output.filter((o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call");
