@@ -109,6 +109,18 @@ async function searchDirectory(q: string): Promise<DirectoryPerson[] | null> {
   }
 }
 
+/** ¿Puede Alexia buscar en el directorio de Microsoft 365? (diagnóstico, sin datos personales) */
+export async function directoryStatus(): Promise<{ ok: boolean; error?: string }> {
+  if (!graphConfigured()) return { ok: false, error: "Graph no configurado" };
+  try {
+    await graphFetch(`/users?$top=1&$select=id`, { retries: 0 });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof GraphError && err.status === 403) return { ok: false, error: "Falta el permiso de aplicación User.Read.All (con consentimiento de administrador)" };
+    return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
+  }
+}
+
 async function resolveTarget(text: string): Promise<Target | string> {
   const q = text.trim();
   if (!q) return "Indica a quién va el aviso (un departamento o una persona).";
