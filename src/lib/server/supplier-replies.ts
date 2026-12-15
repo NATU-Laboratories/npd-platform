@@ -1,4 +1,5 @@
 import "server-only";
+import { recordAiUsage } from "./ai-usage";
 import OpenAI from "openai";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -86,6 +87,7 @@ async function extract(text: string, pdfs: { name: string; data: Buffer }[], ele
       },
     },
   });
+  await recordAiUsage({ feature: "supplier_reply", model: MODEL, usage: res.usage });
   try {
     return JSON.parse(res.output_text) as Extracted;
   } catch {

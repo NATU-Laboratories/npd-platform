@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const body = z.object({ text: z.string().trim().min(1).max(6000) }).safeParse(await req.json().catch(() => null));
   if (!body.success) return new Response("Texto no válido", { status: 400 });
   try {
-    const audio = await speak(body.data.text);
+    const audio = await speak(body.data.text, u.id);
     return new Response(audio, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
   } catch (err) {
     await logError("assistant:speech", err, { userId: u.id });
