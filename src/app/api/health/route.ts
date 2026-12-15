@@ -8,6 +8,7 @@ import { inboxMailbox, inboxState } from "@/lib/server/inbox";
 import { sharepointBase, storageDriver } from "@/lib/graph/storage";
 import { assistantEnabled } from "@/lib/server/assistant";
 import { teamsConfigured } from "@/lib/teams/bot";
+import { directoryStatus } from "@/lib/server/assistant-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,8 @@ export async function GET() {
     cron: env("CRON_SECRET"),
     assistant: assistantEnabled(),
     teamsBot: teamsConfigured(),
+    // Alexia busca compañeros por nombre en el directorio de Microsoft 365
+    directory: await directoryStatus(),
   };
   return NextResponse.json(body, { status: database.ok && body.auth.AUTH_SECRET ? 200 : 500 });
 }
