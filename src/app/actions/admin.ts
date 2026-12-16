@@ -24,6 +24,7 @@ import {
   componentQuotes,
 } from "@/db/schema";
 import type { AppSettings } from "@/lib/catalog-defaults";
+import { AI_PRICES_DEFAULT, type AiPrices, type ModelPrice } from "@/lib/ai-pricing";
 import { EDITABLE_ROLES, TEST_EMAIL_DOMAIN } from "@/lib/labels";
 import { scalarFields, SHEET_SECTIONS, VIRTUAL_REQUIREMENTS } from "@/lib/sheet/sections";
 import { sectionDeptKeys } from "@/lib/server/sheet";
@@ -228,7 +229,7 @@ export async function saveBrandAction(fd: FormData) {
 export async function saveSettingsAction(fd: FormData) {
   const admin = await requireAdminAction();
   const before = await getSettings();
-  const next: Omit<AppSettings, "sheet_departments"> = {
+  const next: Omit<AppSettings, "sheet_departments" | "ai_prices"> = {
     completeness_threshold: z.coerce.number().int().min(0).max(100).parse(fd.get("completeness_threshold")),
     risk_days: z.coerce.number().int().min(1).max(365).parse(fd.get("risk_days")),
     risk_warning_days: z.coerce.number().int().min(1).max(90).parse(fd.get("risk_warning_days")),
@@ -249,6 +250,32 @@ export async function saveSettingsAction(fd: FormData) {
   for (const [k, v] of Object.entries(next)) await setSetting(k as keyof AppSettings, v as never);
   await audit(admin.id, "admin.settings.updated", "settings", "app", { before, after: next });
   revalidatePath("/admin/configuracion");
+}
+
+/**
+ * Precios de la IA para el consumo en euros (Backoffice → Uso). Campos «price:<modelo>:<input|cached|output|perKChars>»,
+ * en dólares (por millón de tokens o por 1.000 caracteres), y el cambio «usd_to_eur».
+ */
+export async function saveAiPricesAction(fd: FormData) {
+  const admin = await requireAdminAction();
+  const num = (v: FormDataEntryValue | null) => {
+    const s = String(v ?? "").trim().replace(",", ".");
+    if (!s) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0 || n > 100000) throw new Error(`Precio no válido: ${s}`);
+    return n;
+  };
+  const models: Record<string, ModelPrice> = {};
+  for (const [k, v] of fd.entries()) {
+    const m = /^price:(.+):(input|cached|output|perKChars)$/.exec(k);
+    if (!m || m[1]!.length > 120) continue;
+    (models[m[1]!] ??= {})[m[2] as keyof ModelPrice] = num(v);
+  }
+  for (const [k, p] of Object.entries(models)) if (Object.values(p).every((x) => x == null)) delete models[k];
+  const prices: AiPrices = { usdToEur: num(fd.get("usd_to_eur")) ?? AI_PRICES_DEFAULT.usdToEur, models };
+  await setSetting("ai_prices", prices);
+  await audit(admin.id, "admin.ai_prices.updated", "settings", "ai_prices", { prices });
+  revalidatePath("/admin/uso");
 }
 
 /** Departamento responsable de cada apartado de la ficha técnica. */

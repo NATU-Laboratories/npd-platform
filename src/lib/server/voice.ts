@@ -6,8 +6,8 @@ import { recordAiUsage } from "./ai-usage";
  * Voz de Alexia: transcripción de lo que dice la persona y lectura en voz alta de las
  * respuestas (API de OpenAI). Los modelos y la voz se pueden cambiar sin tocar código.
  */
-const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
-const TTS_MODEL = process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
+export const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
+export const TTS_MODEL = process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts";
 const TTS_VOICE = process.env.OPENAI_TTS_VOICE || "coral";
 
 let client: OpenAI | null = null;

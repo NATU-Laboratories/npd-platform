@@ -1,3 +1,4 @@
+import { AI_PRICES_DEFAULT, type AiPrices } from "./ai-pricing";
 /**
  * Valores iniciales de los catálogos (seed). Editables después desde el
  * backoffice (tabla catalog_items). La clave es catalog_items.type.
@@ -158,6 +159,8 @@ export const SETTINGS_DEFAULTS = {
   requesters_see_all: false,
   /** Reasignación de apartados de la ficha técnica a departamentos: { apartado: clave de departamento }. */
   sheet_departments: {} as Record<string, string>,
+  /** Precios de la IA (Backoffice → Uso) para calcular el consumo en euros. */
+  ai_prices: AI_PRICES_DEFAULT as AiPrices,
 };
 
 export type AppSettings = {
@@ -170,6 +173,7 @@ export type AppSettings = {
   sender_mailbox: string;
   requesters_see_all: boolean;
   sheet_departments: Record<string, string>;
+  ai_prices: AiPrices;
 };
 
 /**
