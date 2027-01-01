@@ -21,6 +21,7 @@ import {
   notifyInput,
   prepareComment,
   prepareLabNote,
+  prepareMarketingApproval,
   prepareNotify,
   prepareQuote,
   prepareQuoteReply,
@@ -47,6 +48,15 @@ import {
   pruebaNewsletterInput,
   reenviarPruebaNewsletter,
 } from "./newsletter-agent";
+import {
+  askMarketing,
+  canUseMarketing,
+  MARKETING_GUIDE,
+  marketingApprovalInput,
+  marketingAssignInput,
+  marketingEnabled,
+  marketingTaskInput,
+} from "./marketing-agent";
 import { getFormulaTargetCost, loadSheet, pendingUpTo } from "./sheet";
 
 /** Modelo del asistente (OpenAI). Se puede cambiar con OPENAI_MODEL sin tocar código. */
@@ -469,6 +479,40 @@ function toolsFor(u: CurrentUser, ctx: ActionChannel & { prepared: PreparedActio
       : [];
 
 
+  const marketingTools =
+    marketingEnabled() && canUseMarketing(u)
+      ? [
+          defineTool({
+            name: "marketing_situacion",
+            description:
+              "Cómo va el departamento de marketing (agentes de IA): qué espera aprobación, qué está listo para revisar, qué está en marcha o ha fallado, el calendario de hoy y el gasto de IA del mes.",
+            inputSchema: z.object({}),
+            run: () => askMarketing(u, "situacion"),
+          }),
+          defineTool({
+            name: "marketing_ver_tarea",
+            description: "Una tarea de marketing con su encargo, lo que ha entregado el agente y la revisión del Director.",
+            inputSchema: marketingTaskInput,
+            run: (i) => askMarketing(u, "ver_tarea", i),
+          }),
+          defineTool({
+            name: "marketing_encargar",
+            description: "Pasa al momento un encargo al Director de Marketing, que lo reparte entre sus agentes. No publica nada. Úsala solo cuando la persona pida algo a marketing y el encargo esté claro.",
+            inputSchema: marketingAssignInput,
+            run: async (i) => (u.viewAs ? "Estás en vista previa como otra persona: no se pueden hacer encargos." : askMarketing(u, "encargar", i)),
+          }),
+          defineTool({
+            name: "marketing_decidir",
+            description: "Prepara la aprobación o el rechazo de UNA acción que espera permiso en marketing (publicar en redes, cambiar o publicar en una web). Queda pendiente de que la persona la confirme.",
+            inputSchema: marketingApprovalInput,
+            run: async (i) =>
+              ctx.prepared.some((x) => x.status !== "done" && x.status !== "failed")
+                ? "Ya hay una acción esperando confirmación en este mensaje. De una en una: cuando responda, prepara la siguiente."
+                : prepared(await prepareMarketingApproval(u, ctx, i)),
+          }),
+        ]
+      : [];
+
   // CRM comercial (solo lectura; el CRM aplica los permisos de esta persona)
   const crmSearch = defineTool({
     name: "crm_buscar_clientes",
@@ -514,7 +558,7 @@ function toolsFor(u: CurrentUser, ctx: ActionChannel & { prepared: PreparedActio
   });
   const crm = crmEnabled() ? [crmSearch, crmGet, crmSummary, crmAgenda] : [];
 
-  return [searchProjects, getProject, searchReps, getRep, notifyTool, commentTool, sheetFieldTool, labNoteTool, quoteReplyTool, quoteTool, noticesTool, ...newsletterTools, ...crm];
+  return [searchProjects, getProject, searchReps, getRep, notifyTool, commentTool, sheetFieldTool, labNoteTool, quoteReplyTool, quoteTool, noticesTool, ...newsletterTools, ...marketingTools, ...crm];
 }
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
@@ -560,7 +604,7 @@ ${
   channel.current
     ? `\nAhora mismo la persona tiene abierto ${channel.current.kind === "proyecto" ? "el proyecto" : "la reposición"} ${channel.current.code} · ${channel.current.name} (${channel.current.extra}; id ${channel.current.id}). Si pregunta o pide algo sin decir de qué proyecto o reposición se trata («este proyecto», «avisa a Diseño de que corre prisa»…), se refiere a esta: usa su código en las herramientas sin preguntárselo.`
     : ""
-}${newslettersEnabled() && canUseNewsletters(u) ? `\n${NEWSLETTER_GUIDE}` : ""}`;
+}${newslettersEnabled() && canUseNewsletters(u) ? `\n${NEWSLETTER_GUIDE}` : ""}${marketingEnabled() && canUseMarketing(u) ? `\n${MARKETING_GUIDE}` : ""}`;
   const tools = toolsFor(u, ctx);
   // API Responses (la de Chat Completions no admite herramientas con razonamiento en los
   // modelos nuevos). Sin guardar nada en OpenAI: el razonamiento viaja cifrado entre vueltas.

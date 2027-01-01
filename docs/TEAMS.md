@@ -2,7 +2,7 @@
 
 El asistente virtual de la plataforma se puede usar como chat personal en Teams («Alexia»).
 Responde lo mismo que el chat flotante: cada persona solo ve los proyectos que ve en la plataforma,
-y solo consulta (no hace cambios).
+y las acciones que hace son con los permisos de esa persona.
 
 - Punto de conexión del bot: `https://<dominio>/api/teams/messages`
 - Cada mensaje se valida (token de Bot Framework, ID del bot y tenant de NATU).
@@ -77,6 +77,19 @@ Se crea `teams-app/build/alexia-teams.zip`.
      para que aparezca fija en la barra lateral.
 4. Los usuarios la encuentran en Teams → **Aplicaciones** → **Creada para tu organización** → **Agregar**.
    Los cambios de directivas pueden tardar unas horas en llegar.
+
+## Departamento de marketing
+
+Con `MARKETING_AGENT_URL` y `MARKETING_AGENT_KEY` en Vercel, Alexia también es la ventanilla de los agentes de marketing
+(`natu-agents`, `departamentos/marketing`):
+
+- **Avisa** en Teams de lo que espera aprobación, está listo o falla, y manda un resumen los laborables a las 8:45.
+  Llegan por `POST /api/external/marketing`. Solo llega a Teams a quien ya ha escrito alguna vez a Alexia; a los demás, en la plataforma.
+- **Responde** («¿cómo va marketing?») y **pasa encargos** («dile a marketing que…»).
+- **Aprueba o rechaza** de una en una: enseña qué se va a hacer y espera un «sí» claro (con «vale» u «ok» no publica).
+
+La persona debe tener el mismo email aquí y en el panel de marketing. Los permisos para aprobar son los de ese panel.
+Comprobación desde el servidor: `departamentos/marketing/deploy/conexion.sh alexia probar`.
 
 ## Mantenimiento
 

@@ -19,6 +19,7 @@ import { GraphError, graphConfigured, graphFetch } from "@/lib/graph/client";
 import { refTitle } from "./references";
 import { canEditSection, deptStartPhases, loadProjectRow, sectionDeptKeys, sheetContext, sheetRefsFor, setSheetField } from "./sheet";
 import { deptStageName } from "./lab";
+import { callMarketing, type marketingApprovalInput } from "./marketing-agent";
 
 /**
  * Acciones que Alexia puede hacer por una persona. Nunca se ejecutan al momento:
@@ -385,6 +386,28 @@ export async function prepareQuoteReply(u: CurrentUser, ch: ActionChannel, i: z.
   });
 }
 
+export const MARKETING_APPROVAL = "marketing_approval";
+
+/** Aprobar o rechazar algo que los agentes de marketing quieren publicar. El detalle sale de lo guardado en su panel, no lo redacta Alexia. */
+export async function prepareMarketingApproval(u: CurrentUser, ch: ActionChannel, i: z.infer<typeof marketingApprovalInput>): Promise<PreparedAction | string> {
+  let a: { id: string; agente: string; que: string; detalle: [string, string][]; enlace: string };
+  try {
+    a = await callMarketing(u, "ver_aprobacion", { id: i.id });
+  } catch (err) {
+    return err instanceof Error ? err.message : "No se ha podido consultar el panel de marketing.";
+  }
+  return store(u, ch, MARKETING_APPROVAL, { id: a.id, aprobar: i.aprobar, comentario: i.comentario?.trim() || undefined }, {
+    title: `${i.aprobar ? "Aprobar" : "Rechazar"}: ${a.que.split("\n")[0]!.slice(0, 200)}`,
+    lines: [
+      ["Lo pide", a.agente],
+      ...a.detalle,
+      ["Verlo", a.enlace],
+      ...(i.comentario?.trim() ? ([["Motivo", i.comentario.trim()]] as [string, string][]) : []),
+      ["Si dices que sí", i.aprobar ? "se hace ahora mismo" : "no se hace y se le dice al agente"],
+    ],
+  });
+}
+
 // ─── Confirmar / cancelar ─────────────────────────────────────────────────
 
 type Row = typeof assistantActions.$inferSelect;
@@ -554,6 +577,13 @@ async function execute(u: CurrentUser, a: Row): Promise<string> {
     await logActivity({ projectId: subject?.kind === "project" ? subject.id : null, actorId: u.id, action: "nia.notice", entity: "notice", entityId: a.id, diff: { to: target.label, urgent, via: "Alexia" } });
     if (!recipients.length && !emails.length) throw new Error(`${target.label} no tiene a nadie a quien avisar (sin miembros ni emails de aviso).`);
     return `Enviado ✅ ${target.label} ya tiene el aviso${recipients.length ? " en su chat" : ""}${emails.length ? " y por email" : ""}.`;
+  }
+  if (a.kind === MARKETING_APPROVAL) {
+    // El panel de marketing vuelve a comprobar que esta persona puede aprobar
+    const r = await callMarketing<{ estado: string; aviso: string }>(u, "decidir", { id: p.id, aprobar: p.aprobar, comentario: p.comentario });
+    if (r.estado === "error") throw new Error(`Lo aprobaste, pero no se ha podido hacer. Mira el detalle en el panel de marketing.`);
+    const what = a.summary.title.replace(/^(Aprobar|Rechazar): /, "");
+    return p.aprobar ? `Aprobado ✅ ${what}` : `Rechazado, no se hace: ${what}`;
   }
   throw new Error("Acción desconocida");
 }
