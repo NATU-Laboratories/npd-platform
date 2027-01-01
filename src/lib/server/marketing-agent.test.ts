@@ -50,15 +50,24 @@ describe("departamento de marketing", () => {
   });
 
   it("publicar pide un sí claro a lo último que se ha enseñado", async () => {
-    const { answersPending } = await import("@/lib/teams/bot");
-    const a = { kind: "marketing_approval", summary: { title: "Aprobar: Publicar post" } };
+    const { answerTo } = await import("@/lib/teams/bot");
+    const approve = { kind: "marketing_approval", payload: { aprobar: true }, summary: { title: "Aprobar: Publicar post" } };
+    const reject = { kind: "marketing_approval", payload: { aprobar: false }, summary: { title: "Rechazar: Publicar post" } };
     const shown = "---\n**Aprobar: Publicar post**\n- …";
-    expect(answersPending("sí", a, shown)).toBe(true);
-    expect(answersPending("Apruébalo", a, shown)).toBe(true);
-    expect(answersPending("vale", a, shown)).toBe(false);
-    expect(answersPending("perfecto", a, shown)).toBe(false);
-    expect(answersPending("sí", a, "¿Quieres que te cuente los proyectos en riesgo?")).toBe(false);
-    expect(answersPending("no", a, undefined)).toBe(true);
-    expect(answersPending("vale", { ...a, kind: "text" }, undefined)).toBe(true);
+    expect(answerTo("sí", approve, shown)).toBe("confirm");
+    expect(answerTo("Apruébalo", approve, shown)).toBe("confirm");
+    for (const t of ["vale", "ok", "perfecto", "recházalo", "sí, recházalo"]) expect(answerTo(t, approve, shown)).toBeNull();
+    expect(answerTo("sí", approve, "¿Quieres que te cuente los proyectos en riesgo?")).toBeNull();
+    expect(answerTo("no", approve, undefined)).toBe("cancel");
+    expect(answerTo("recházalo", reject, "**Rechazar: Publicar post**")).toBe("confirm");
+    expect(answerTo("apruébalo", reject, "**Rechazar: Publicar post**")).toBeNull();
+  });
+
+  it("las demás acciones de Alexia se confirman igual que antes", async () => {
+    const { answerTo } = await import("@/lib/teams/bot");
+    const text = { kind: "text", payload: {}, summary: { title: "Aviso a Ana" } };
+    for (const t of ["sí", "vale", "envíalo"]) expect(answerTo(t, text, undefined)).toBe("confirm");
+    expect(answerTo("no", text, undefined)).toBe("cancel");
+    for (const t of ["apruébalo", "recházalo"]) expect(answerTo(t, text, undefined)).toBeNull();
   });
 });

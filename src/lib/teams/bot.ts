@@ -85,15 +85,21 @@ const YES = /^\s*(s[ií]|s[ií],? (env[ií]alo|hazlo|confirmo|adelante)|vale|ok|
 const NO = /^\s*(no|no,? gracias|cancela|cancelar|cancélalo|d[eé]jalo|mejor no)\s*[.!]*\s*$/i;
 
 /** Publicar en nombre de la empresa pide un sí claro: «vale», «ok» o «perfecto» no bastan. */
-const CLEAR_YES = /^\s*(s[ií]|s[ií],? (hazlo|confirmo|adelante|apru[eé]balo|publ[ií]calo|rech[aá]zalo)|confirmo|apru[eé]balo|publ[ií]calo|rech[aá]zalo)\s*[.!]*\s*$/i;
+const CLEAR_YES = /^\s*(s[ií]|s[ií],? (hazlo|confirmo|adelante)|confirmo)\s*[.!]*\s*$/i;
+const APPROVE = /^\s*(s[ií],? )?(apru[eé]balo|publ[ií]calo)\s*[.!]*\s*$/i;
+const REJECT = /^\s*(s[ií],? )?rech[aá]zalo\s*[.!]*\s*$/i;
 
 /**
- * ¿La respuesta vale para esta acción? En las de marketing, además, tiene que ser lo último que Alexia le
- * enseñó: así un «sí» a otra pregunta nunca publica nada.
+ * Qué hacer con la acción pendiente ante esta respuesta (null: no le responde a ella). En las de marketing, además,
+ * tiene que ser lo último que Alexia le enseñó (un «sí» a otra pregunta nunca publica nada) y «apruébalo» o
+ * «recházalo» solo valen si coinciden con lo preparado: «recházalo» ante una aprobación nunca la confirma.
  */
-export function answersPending(text: string, action: { kind: string; summary: { title: string } }, lastShown: string | undefined) {
-  if (action.kind !== MARKETING_APPROVAL || NO.test(text)) return true;
-  return CLEAR_YES.test(text) && !!lastShown?.includes(action.summary.title);
+export function answerTo(text: string, action: { kind: string; payload: unknown; summary: { title: string } }, lastShown: string | undefined): "confirm" | "cancel" | null {
+  if (NO.test(text)) return "cancel";
+  if (action.kind !== MARKETING_APPROVAL) return YES.test(text) ? "confirm" : null;
+  if (!lastShown?.includes(action.summary.title)) return null;
+  const approving = (action.payload as { aprobar?: boolean }).aprobar === true;
+  return CLEAR_YES.test(text) || (approving ? APPROVE : REJECT).test(text) ? "confirm" : null;
 }
 
 /** Procesa un mensaje del chat personal (se ejecuta tras responder 200 a Teams). */
@@ -126,10 +132,11 @@ export async function handleActivity(a: Activity) {
     };
 
     // ¿Responde «sí» / «no» a una acción que Alexia le ha preparado?
-    const pending = YES.test(text) || CLEAR_YES.test(text) || NO.test(text) ? await latestPendingTeams(u.id, convId) : null;
+    const pending = [YES, NO, CLEAR_YES, APPROVE, REJECT].some((re) => re.test(text)) ? await latestPendingTeams(u.id, convId) : null;
     const lastShown = row0 && row0.userId === u.id ? row0.messages.filter((m) => m.role === "assistant").at(-1)?.content : undefined;
-    if (pending && answersPending(text, pending, lastShown)) {
-      const res = !NO.test(text) ? await confirmAction(u, pending.id) : await cancelAction(u, pending.id);
+    const decision = pending && answerTo(text, pending, lastShown);
+    if (pending && decision) {
+      const res = decision === "confirm" ? await confirmAction(u, pending.id) : await cancelAction(u, pending.id);
       await saveTurns([
         { role: "user", content: text },
         { role: "assistant", content: res.message },
