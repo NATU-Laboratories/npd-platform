@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantChats, users } from "@/db/schema";
 import { askAssistant, assistantEnabled, type ChatTurn } from "@/lib/server/assistant";
-import { cancelAction, confirmAction, latestPendingTeams, markNoticesRead, unreadNotices } from "@/lib/server/assistant-actions";
+import { cancelAction, confirmAction, latestPendingTeams, MARKETING_APPROVAL, markNoticesRead, unreadNotices } from "@/lib/server/assistant-actions";
 import { isActive, loadUser } from "@/lib/server/authz";
 import { logError } from "@/lib/server/errors";
 import { absolutizeLinks, appId, conversationApi, rememberConversation, teamsConfigured, tenantId } from "./connector";
@@ -84,6 +84,18 @@ const WELCOME =
 const YES = /^\s*(s[ií]|s[ií],? (env[ií]alo|hazlo|confirmo|adelante)|vale|ok|okay|confirmo|confirmar|adelante|dale|hazlo|env[ií]alo|perfecto)\s*[.!]*\s*$/i;
 const NO = /^\s*(no|no,? gracias|cancela|cancelar|cancélalo|d[eé]jalo|mejor no)\s*[.!]*\s*$/i;
 
+/** Publicar en nombre de la empresa pide un sí claro: «vale», «ok» o «perfecto» no bastan. */
+const CLEAR_YES = /^\s*(s[ií]|s[ií],? (hazlo|confirmo|adelante|apru[eé]balo|publ[ií]calo|rech[aá]zalo)|confirmo|apru[eé]balo|publ[ií]calo|rech[aá]zalo)\s*[.!]*\s*$/i;
+
+/**
+ * ¿La respuesta vale para esta acción? En las de marketing, además, tiene que ser lo último que Alexia le
+ * enseñó: así un «sí» a otra pregunta nunca publica nada.
+ */
+export function answersPending(text: string, action: { kind: string; summary: { title: string } }, lastShown: string | undefined) {
+  if (action.kind !== MARKETING_APPROVAL || NO.test(text)) return true;
+  return CLEAR_YES.test(text) && !!lastShown?.includes(action.summary.title);
+}
+
 /** Procesa un mensaje del chat personal (se ejecuta tras responder 200 a Teams). */
 export async function handleActivity(a: Activity) {
   try {
@@ -114,9 +126,10 @@ export async function handleActivity(a: Activity) {
     };
 
     // ¿Responde «sí» / «no» a una acción que Alexia le ha preparado?
-    const pending = YES.test(text) || NO.test(text) ? await latestPendingTeams(u.id, convId) : null;
-    if (pending) {
-      const res = YES.test(text) ? await confirmAction(u, pending.id) : await cancelAction(u, pending.id);
+    const pending = YES.test(text) || CLEAR_YES.test(text) || NO.test(text) ? await latestPendingTeams(u.id, convId) : null;
+    const lastShown = row0 && row0.userId === u.id ? row0.messages.filter((m) => m.role === "assistant").at(-1)?.content : undefined;
+    if (pending && answersPending(text, pending, lastShown)) {
+      const res = !NO.test(text) ? await confirmAction(u, pending.id) : await cancelAction(u, pending.id);
       await saveTurns([
         { role: "user", content: text },
         { role: "assistant", content: res.message },
